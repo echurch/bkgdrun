@@ -2,7 +2,7 @@
 #SBATCH --job-name=duneec-internal
 #SBATCH --account=dunelb            # check with: sacctmgr show assoc user=$USER
 #SBATCH --partition=shared           # check with: sinfo  (e.g. slurm, short, ...)
-#SBATCH --time=36:00:00
+#SBATCH --time=72:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
@@ -33,9 +33,14 @@ CONTAINER_IMAGE=/cvmfs/singularity.opensciencegrid.org/fermilab/fnal-dev-sl7:lat
 BIND_OPTS="-B /cvmfs,/opt,/run/user,/etc/hostname,/etc/hosts,/etc/krb5.conf,/rcfs,/people"
 
 # module load apptainer   # uncomment if setup_app.sh / setup_dune.sh does this
-"$APPTAINER" exec $BIND_OPTS --ipc --pid "$CONTAINER_IMAGE" \
-    /bin/bash "$RUN_DIR/run_in_container.sh" "$FCL" "$TASK_DIR"
-STATUS=$?
+# Retry (fresh container) if run_in_container.sh reports an incomplete environment setup (exit 99). EC 30-Dec-2026
+for TRY in 1 2 3 4 5; do
+    "$APPTAINER" exec $BIND_OPTS --ipc --pid "$CONTAINER_IMAGE" \
+        /bin/bash "$RUN_DIR/run_in_container.sh" "$FCL" "$TASK_DIR"
+    STATUS=$?
+    (( STATUS == 99 )) || break
+    echo "=== setup failed (try $TRY); retrying in a new container ==="; sleep $(( 30 + RANDOM % 90 ))
+done
 
 echo "=== Task ${SLURM_ARRAY_TASK_ID} ($FCL_BASE) exit status $STATUS at $(date) ==="
 exit $STATUS

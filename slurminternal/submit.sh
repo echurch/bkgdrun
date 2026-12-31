@@ -13,6 +13,8 @@
 FCL_DIR=/rcfs/projects/dunelb/chur558/containers/worker/duneec/v10_17_01/bkgdrun/fcl-internal
 SLURM_DIR=$(cd "$(dirname "$0")" && pwd)
 MAX_CONCURRENT=${1:-100}
+# Default event count for ~36 h of the slowest fcl in a 72 h job (v8 tests 30-Dec-2026); override with LAR_Nevts=...
+LAR_Nevts=${LAR_Nevts-"-n 2000"}
 LAR_Nevts_fShell=${LAR_Nevts_fShell-$LAR_Nevts}
 
 # Single fixed run directory (reused/overwritten by each submission)
