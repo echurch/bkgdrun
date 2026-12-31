@@ -17,7 +17,11 @@ SPEC="$RADDIR/$NUC.root"
 # j4bgexp appends "*-hist*.root" to -i, so pass the fcl TFileService name up to "-hist"
 IN="$ROOT_DIR/${HIST%%-hist*}"
 
-echo "FCL=$FCL"; echo "BqPercc=$BQ  Nuclide=$NUC"; echo "-i $IN"; echo "-s $SPEC"
+# Generated primaries from the sim job log (RadioGen prints "N good decays ... M of them in desired volume."
+# per event). Needed because KeepParticlesInVolumes drops primaries that never reach the LAr. EC 30-Dec-2026
+SIMLOG=$(grep -l "^FCL *: *$FCL\$" "$(dirname "$ROOT_DIR")"/logs/*.out 2>/dev/null | tail -1)
+NGOOD=$( [[ -n "$SIMLOG" ]] && grep 'of them in desired volume' "$SIMLOG" | awk '{s+=$10} END {print s+0}')
+echo "FCL=$FCL"; echo "BqPercc=$BQ  Nuclide=$NUC"; echo "-i $IN"; echo "-s $SPEC"; echo "sim log: ${SIMLOG:-<none>}  Ngood: ${NGOOD:-<none>}"
 [[ -n "$BQ" && -n "$NUC" && -n "$HIST" ]] || { echo "Could not parse fcl"; exit 1; }
 [[ -f "$SPEC" ]] || { echo "Spectrum file missing: $SPEC"; exit 1; }
 ls $IN*-hist*.root >/dev/null 2>&1 || { echo "No input matches $IN*-hist*.root"; exit 1; }
@@ -34,6 +38,9 @@ export FHICL_FILE_PATH="$(dirname "$FCL"):${FHICL_FILE_PATH}"
 # run from this absolute per-task directory
 mkdir -p "$WORK" "$OUTPUT_DIR" && cd "$WORK" || exit 1
 J4_CMD=("$SLURMANA/j4bgexp.py" -f "$FCL" -c "$BQ" -i "$IN" -s "$SPEC")
+if [[ -n "$NGOOD" && "$NGOOD" != 0 ]]; then J4_CMD+=(-g "$NGOOD")
+elif grep -v '^\s*#' "$FCL" | grep -q 'KeepParticlesInVolumes'; then
+    echo "ERROR: $FCL uses KeepParticlesInVolumes but no RadioGen sim log was found for Ngood"; exit 1; fi
 echo "Running in $PWD on $(hostname):"; printf '%q ' "${J4_CMD[@]}"; echo
 "${J4_CMD[@]}"
 STATUS=$?

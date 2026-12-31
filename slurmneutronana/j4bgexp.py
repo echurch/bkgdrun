@@ -28,6 +28,7 @@ Material = None
 import ROOT
 import json
 import ast
+import re
 ROOT.gInterpreter.Declare(r'''
 #include <string>
 #include <algorithm>
@@ -56,6 +57,30 @@ def create_parser():
 #    parser.add_argument("-m", "--mass", default=10, help="mass of the volume")
     parser.add_argument("-s", "--spectrum", help="Production spectrum file")
     return parser.parse_args()
+
+
+def volmass_from_log(logfile, volume, material):
+    """EC 30-Dec-2026. Sum the larg4Main per-logical-volume lines
+       'Element: VolMass: <vol> [<mat>], Weight [tonne]: <m>. Density [g/cm3]: <rho>'
+    over the volumes RadioGen would use: Volume is a substring of the volume name
+    (RadioGen uses find()) and Material regex-matches the material name.
+    Returns (mass_tonne, density, [volume names]); (0, 0, []) if the log has no VolMass lines."""
+    pat = re.compile(r"Element: VolMass: (\S+) \[(\S+)\], Weight \[tonne\]: ([0-9.eE+-]+)\. Density \[g/cm3\]: ([0-9.eE+-]+)")
+    mass, dens, names = 0., 0., []
+    with open(logfile) as fin:
+        for line in fin:
+            m = pat.search(line)
+            if not m:
+                continue
+            vname, mname, t, rho = m.group(1), m.group(2), float(m.group(3)), float(m.group(4))
+            vok = (volume in ("", "NA")) or (volume in vname)
+            try:
+                mok = re.fullmatch(material, mname) is not None
+            except re.error:
+                mok = material == mname
+            if vok and mok:
+                mass += t; dens = rho; names.append(vname)
+    return mass, dens, names
 
 def runOne(fcl):
 
@@ -94,15 +119,15 @@ def runOne(fcl):
 
     with open(outdir+fclnewcp) as infile:
         for line in infile:
-            if "Nuclide" in line and not "#" in line:
+            if re.match(r"^\s*Nuclide\s*:", line) and not "#" in line:  # anchored, EC 30-Dec-2026
                 Nuclide = line.split("\n")[0].replace("[","").replace("]","").replace("\"","").replace(" ","").split(":")[-1]
                 if "," in Nuclide: # used an array of Nuclides for multiple boxes. Keep just first one.
                     Nuclide = Nuclide.split(",")[0]
-            if "Material" in line and not "#" in line:
+            if re.match(r"^\s*Material\s*:", line) and not "#" in line:  # anchored, EC 30-Dec-2026
                 Material = line.split("\n")[0].replace("[","").replace("]","").replace("\"","").replace(" ","").split(":")[-1]
                 if "," in Material: # used an array of Materials for multiple boxes. Keep just first one.
                     Material = Material.split(",")[0]
-            if "Volume" in line and not "#" in line:
+            if re.match(r"^\s*Volume\s*:", line) and not "#" in line:  # anchored, EC 30-Dec-2026
                 Volume = line.split("\n")[0].replace("[","").replace("]","").replace("\"","").replace(" ","").split(":")[-1]
                 if "," in Volume: # used an array of Volumes for multiple boxes. Keep just first one.
                     Volume = Volume.split(",")[0]
@@ -160,6 +185,11 @@ def runOne(fcl):
                 print(" density for Material/Volume " + Material + "/" + line.split(" ")[1] + ": " + str(density) )
                 break;
 
+    # EC 30-Dec-2026: prefer the exact per-volume masses (larg4Main "Element: VolMass:" lines).
+    vm_mass, vm_dens, vm_names = volmass_from_log(outdir+txt_file, Volume, Material)
+    if vm_mass > 0:
+        print("VolMass: Volume=%s Material=%s -> %s : %.4g tonnes (enclosure-level value was %s)" % (Volume, Material, vm_names, vm_mass, mass))
+        mass, density = vm_mass, vm_dens
     print ("Chkpoint, grep'd out the mass. It is " + str(mass) + " tonnes.")
 
  #   if  mass==0:
@@ -315,7 +345,11 @@ def main(argv):
 
     ent2 = 0
     ent = 0
-    fidvol = np.array([[-620.0,620.0],[-620.0,620.0],[50.0,6000.0]]) ## 6000.0
+    # volEnclosureTPC in dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml (v8: x = 0 at the cathode centre,
+    #   anodes at x = +-644.34, y centred, z = 0 at the upstream CRP face): x[-644.34,644.34] y[-675.13,675.13]
+    #   z[0,5998.9]; fiducial = 50 cm inside it. EC 30-Dec-2026 (v7 file had x[-112.03,1192.15]...)
+    fidvol = np.array([[-594.34, 594.34], [-625.13, 625.13], [50.0, 5948.9]])
+#    fidvol = np.array([[-620.0,620.0],[-620.0,620.0],[50.0,6000.0]]) ## old
 #    fidvol = np.array([[-550.0,550.0],[-550.0,550.0],[60.0,5950.0]]) ## 6000.0
     locCap = []
     evt = 12E12
@@ -324,10 +358,10 @@ def main(argv):
 #    ROOT.RDF.Experimental.AddProgressBar(df)   # replaces the manual "On entry ..." printout
 
     # ---- fiducial volume cut string -------------------------------------------
-    fid = ("abs(MCOrigin[0]) < {xmax} && "
-           "abs(MCOrigin[1]) < {ymax} && "
+    fid = ("MCOrigin[0] > {xmin} && MCOrigin[0] < {xmax} && "
+           "MCOrigin[1] > {ymin} && MCOrigin[1] < {ymax} && "
            "MCOrigin[2] > {zmin} && MCOrigin[2] < {zmax}").format(
-               xmax=fidvol[0][1], ymax=fidvol[1][1],
+               xmin=fidvol[0][0], xmax=fidvol[0][1], ymin=fidvol[1][0], ymax=fidvol[1][1],
                zmin=fidvol[2][0], zmax=fidvol[2][1])
 
     # ---- primary neutrons -----------------------------------------------------
@@ -377,7 +411,10 @@ def main(argv):
 
 
     binsloc =  np.array([np.arange(fidvol[0][0],fidvol[0][1]+30.,30.), np.arange(fidvol[1][0],fidvol[1][1]+30.,30.), np.arange(fidvol[2][0],fidvol[2][1]+300,300.)],dtype=object)
-    hloc,bloc = np.histogramdd(np.array(locCap).astype('float'),bins=binsloc)
+    if len(locCap):
+        hloc,bloc = np.histogramdd(np.array(locCap, dtype=float), bins=list(binsloc))
+    else:   # 0 entries: numpy 1.24 histogramdd rejects an empty sample. EC 30-Dec-2026
+        hloc,bloc = np.zeros(tuple(len(b) - 1 for b in binsloc)), list(binsloc)
 
     mydict = collections.OrderedDict()
     mydict["timestamp_utc"] = datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')

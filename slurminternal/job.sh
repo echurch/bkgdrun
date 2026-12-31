@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=duneec-neutrons
+#SBATCH --job-name=duneec-internal
 #SBATCH --account=dunelb            # check with: sacctmgr show assoc user=$USER
 #SBATCH --partition=shared           # check with: sinfo  (e.g. slurm, short, ...)
 #SBATCH --time=36:00:00

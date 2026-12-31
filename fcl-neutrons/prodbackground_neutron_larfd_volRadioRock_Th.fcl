@@ -13,7 +13,7 @@ larfd_neutron:
 
 {
  module_type:           "RadioGen"
- Nuclide:               ["Rock_Th_Total"]
+ Nuclide:               ["Rock_Th_NeuCBOT"]
 ## Material:              [".*",".*",".*",".*",".*", ".*"]
 ## Material:              ["RadioS460ML"]
  Material:              ["RadioAverageDuneRock"]
@@ -21,13 +21,13 @@ larfd_neutron:
  ## Be sure this your Material is in your Volume, else no decays will happen.
  Volume:                ["volRadioRockShell"]
  BqPercc:               [ 0.0000076 ]
- X0:                    [  -991.0  ]  
-# X1:                    [   990.0  ]
- X1:                    [  2000.0  ]
- Y0:                    [  -888.0  ]
- Y1:                    [  1428.0  ]
- Z0:                    [  -536.0  ]
- Z1:                    [ 14534.0  ]
+# Box: bbox of all "volRadioRockShell" volumes + 1 cm, dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml, EC 30-Dec-2026
+ X0:                    [ -1120.0 ]  
+ X1:                    [ 1994.3 ]
+ Y0:                    [ -1191.0 ]
+ Y1:                    [ 1191.0 ]
+ Z0:                    [ -606.8 ]
+ Z1:                    [ 14855.2 ]
  T0:                    [ -2246000. ] # ending time in ns
  T1:                    [  2246000. ] # ending time in ns
 }
@@ -100,15 +100,19 @@ outputs:
 }
 
 services.Geometry.ValidateGDML: false
-#services.AuxDetGeometry.GDML: "dunevd10kt_v7_full10kt_support_cavern_wires.gdml"
-#services.Geometry.GDML: "dunevd10kt_v7_full10kt_support_cavern_wires.gdml"
-#services.Geometry.GDML: "dunevd10kt_v6_full10kt_support_cavern_wires.gdml" ## pulled down from dungpvm
-services.Geometry.GDML: "dunevd10kt_v7_full10kt_ggd_wires.gdml"
-services.AuxDetGeometry.GDML: "dunevd10kt_v7_full10kt_ggd_wires.gdml"
+#services.AuxDetGeometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+#services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+#services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml" ## pulled down from dungpvm
+services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+services.AuxDetGeometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+# Geant4 geometry: without this, larg4 uses the dunefd_simulation_services default (HD dune10kt_v6_refactored.gdml). EC 30-Dec-2026
+services.LArG4Detector.gdmlFileName_: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+services.LArG4Detector.volumeNames: [ "volTPCActive" ]
+services.LArG4Detector.stepLimits: [ 0.4 ]
 
 services.PhysicsList.PhysicsListName: "QGSP_BIC_AllHP"
 services.LArG4Parameters.PhysicsList: "QGSP_BIC_AllHP"
-services.LArG4Parameters.EnableNuDEX: true
+services.PhysicsList.enableNuDEX: true
 ##services.Geometry.GDML.SurfaceY: 140000
 
 physics.producers.largeant.inputCollections: [ "cNeutronGen" ]

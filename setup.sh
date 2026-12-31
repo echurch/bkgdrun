@@ -25,12 +25,14 @@ mrbslp
 export LD_PRELOAD="$LD_PRELOAD $(ls ${GEANT4_FQ_DIR}/lib64/libG4*.so 2>/dev/null | tr '\n' ' ')"
 
 # This uses n-capture, etc data set, that already have in my G4v11.4+ area
-export G4NEUTRONHPDATA="$GEANT4_DATA_DIR"/JEFF-4.0 # over-rides G4NDL471 for n captures, etc, but not JENDL_HE, Fission, Inelastic gammas. Embellishes istopes.
-export G4PROTONHPDATA="/people/chur558/geant4/install/share/Geant4/data/G4NDL4.7.1"
-export G4DEUTERONHPDATA="/people/chur558/geant4/install/share/Geant4/data/G4NDL4.7.1"
-export G4TRITONHPDATA="/people/chur558/geant4/install/share/Geant4/data/G4NDL4.7.1"
-export G4HE3HPDATA="/people/chur558/geant4/install/share/Geant4/data/G4NDL4.7.1"
-export G4ALPHAHPDATA="/people/chur558/geant4/install/share/Geant4/data/G4NDL4.7.1"
+export G4NEUTRONHPDATA="/people/chur558/geant4/install/share/Geant4/data/JEFF-4.0" # over-rides G4NDL471 for n captures, etc, but not JENDL_HE, Fission, Inelastic gammas. Embellishes istopes.
+# Light ions (p,d,t,He3,alpha < 200 MeV/n in QGSP_BIC_AllHP): TENDL from the ups g4tendl product
+# (it sets G4PARTICLEHPDATA), not G4NDL neutron data. NuDEX data comes from ups g4nudex. EC, 01-Dec-2026
+export G4PROTONHPDATA="$G4PARTICLEHPDATA"/Proton
+export G4DEUTERONHPDATA="$G4PARTICLEHPDATA"/Deuteron
+export G4TRITONHPDATA="$G4PARTICLEHPDATA"/Triton
+export G4HE3HPDATA="$G4PARTICLEHPDATA"/He3
+export G4ALPHAHPDATA="$G4PARTICLEHPDATA"/Alpha
 
 
 #cd /rcfs/projects/dunelb/chur558/containers/worker/duneec/v10_17_01/bkgdrun/slurmneutron

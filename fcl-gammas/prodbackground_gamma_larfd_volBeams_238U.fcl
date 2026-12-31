@@ -20,14 +20,14 @@ larfd_gamma:
  ## Volume is optional, but allows to constrain decays from Material && Volume
  ## Be sure this your Material is in your Volume, else no decays will happen.
  Volume:                ["Beam" ]
- BqPercc:               [ 0.1 ]
- X0:                    [  -991.0  ]  
-# X1:                    [   990.0  ]
- X1:                    [  2000.0  ]
- Y0:                    [  -888.0  ]
- Y1:                    [  1428.0  ]
- Z0:                    [  -536.0  ]
- Z1:                    [ 14534.0  ]
+ BqPercc:               [ 1.0E-4 ]
+# Box: bbox of all "Beam" volumes + 1 cm, dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml, EC 30-Dec-2026
+ X0:                    [ -866.5 ]  
+ X1:                    [ 919.5 ]
+ Y0:                    [ -948.0 ]
+ Y1:                    [ 948.0 ]
+ Z0:                    [ -339.0 ]
+ Z1:                    [ 6297.0 ]
  T0:                    [ -2246000. ] # ending time in ns
  T1:                    [  2246000. ] # ending time in ns
 }
@@ -100,15 +100,19 @@ outputs:
 }
 
 services.Geometry.ValidateGDML: false
-#services.AuxDetGeometry.GDML: "dunevd10kt_v7_full10kt_support_cavern_wires.gdml"
-#services.Geometry.GDML: "dunevd10kt_v7_full10kt_support_cavern_wires.gdml"
-#services.Geometry.GDML: "dunevd10kt_v6_full10kt_support_cavern_wires.gdml" ## pulled down from dungpvm
-services.Geometry.GDML: "dunevd10kt_v7_full10kt_ggd_wires.gdml"
-services.AuxDetGeometry.GDML: "dunevd10kt_v7_full10kt_ggd_wires.gdml"
+#services.AuxDetGeometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+#services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+#services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml" ## pulled down from dungpvm
+services.Geometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+services.AuxDetGeometry.GDML: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+# Geant4 geometry: without this, larg4 uses the dunefd_simulation_services default (HD dune10kt_v6_refactored.gdml). EC 30-Dec-2026
+services.LArG4Detector.gdmlFileName_: "dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml"
+services.LArG4Detector.volumeNames: [ "volTPCActive" ]
+services.LArG4Detector.stepLimits: [ 0.4 ]
 
 services.PhysicsList.PhysicsListName: "QGSP_BIC_AllHP"
 services.LArG4Parameters.PhysicsList: "QGSP_BIC_AllHP"
-services.LArG4Parameters.EnableNuDEX: true
+services.PhysicsList.enableNuDEX: true
 ##services.Geometry.GDML.SurfaceY: 140000
 
 physics.producers.largeant.inputCollections: [ "cGammaGen" ]
@@ -123,3 +127,10 @@ services.message: @local::standard_info
 #services.message.destinations.debugmsg.type: "file"
 #services.message.destinations.debugmsg.filename: "./bkgd-msgs.out"
 
+
+# Save Compton/photo/conversion e+- as MCParticles so j4bgexp can find them. EC 30-Dec-2026
+services.ParticleListAction.keepEMShowerDaughters: true
+services.LArG4Parameters.KeepEMShowerDaughters: true
+# ...but only store particles whose trajectory reaches the LAr (drop rock/shotcrete/steel EM showers).
+# Primaries that never reach it are dropped too: j4bgexp gets Ngood from the RadioGen log. EC 30-Dec-2026
+services.ParticleListAction.KeepParticlesInVolumes: [ "volCryostat" ]
