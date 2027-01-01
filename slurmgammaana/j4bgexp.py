@@ -28,6 +28,9 @@ Material = None
 import ROOT
 import json
 import ast
+# Shared fiducial-box / Edep code (bkgdrun/j4bg_edep.py). EC 01-Jan-2027
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import j4bg_edep as edep
 ROOT.gInterpreter.Declare(r'''
 #include <string>
 #include <algorithm>
@@ -45,6 +48,11 @@ inline bool contains_ci(std::string s, const std::string &needle_lower) {
 
 inline bool contains_ci(const ROOT::VecOps::RVec<char> &v, const std::string &needle_lower) {
    return contains_ci(std::string(v.begin(), v.end()), needle_lower);
+}
+
+// an MCTTree with 0 entries has a 1-byte MCProcess/C leaf, which RDataFrame types as a single Char_t. EC 01-Jan-2027
+inline bool contains_ci(char c, const std::string &needle_lower) {
+   return contains_ci(std::string(1, c), needle_lower);
 }
 ''')
 
@@ -341,24 +349,15 @@ def main(argv):
 
     ent2 = 0
     ent = 0
-    # volEnclosureTPC in dunevd10kt_3view_30deg_v8_full10kt_shielded_warm12mm_ggd.gdml (v8: x = 0 at the cathode centre,
-    #   anodes at x = +-644.34, y centred, z = 0 at the upstream CRP face): x[-644.34,644.34] y[-675.13,675.13]
-    #   z[0,5998.9]; fiducial = 50 cm inside it. EC 30-Dec-2026 (v7 file had x[-112.03,1192.15]...)
-    fidvol = np.array([[-594.34, 594.34], [-625.13, 625.13], [50.0, 5948.9]])
-#    fidvol = np.array([[-620.0,620.0],[-620.0,620.0],[50.0,6000.0]]) ## old, assumed centred geometry
-#    fidvol = np.array([[-550.0,550.0],[-550.0,550.0],[60.0,5950.0]]) ## 6000.0
+    # Fiducial boxes come from the hist files (largana/FidBoxes, set once in the sim fcl). EC 01-Jan-2027
+    boxes = edep.read_fidboxes(filelist)
+    print("fiducial boxes:", boxes)
     locCap = []
     evt = 12E12
 
     df = ROOT.RDataFrame(ch2)
 #    ROOT.RDF.Experimental.AddProgressBar(df)   # replaces the manual "On entry ..." printout
 
-    # ---- fiducial volume cut string -------------------------------------------
-    fid = ("MCOrigin[0] > {xmin} && MCOrigin[0] < {xmax} && "
-           "MCOrigin[1] > {ymin} && MCOrigin[1] < {ymax} && "
-           "MCOrigin[2] > {zmin} && MCOrigin[2] < {zmax}").format(
-               xmin=fidvol[0][0], xmax=fidvol[0][1], ymin=fidvol[1][0], ymax=fidvol[1][1],
-               zmin=fidvol[2][0], zmax=fidvol[2][1])
 
     # ---- primary gammas -----------------------------------------------------
     d_good = df.Filter('MCPdg == 22 && contains_ci(MCProcess, "primary")', "primary n")
@@ -370,7 +369,6 @@ def main(argv):
     d_caps = (df.Define("eKE", "(MCMomentum[3] - 0.000510999)*1000.")
                 .Filter('(MCPdg == 11 || MCPdg == -11) && (contains_ci(MCProcess, "compt") || contains_ci(MCProcess, "conv") || contains_ci(MCProcess, "phot")) '
                         '&& contains_ci(MCMaterial, "lar") && eKE > 0.5', "gamma-made e+- in LAr, KE>0.5 MeV")
-              .Filter(fid, "fiducial")
               .Define("capX", "MCOrigin[0]")
               .Define("capY", "MCOrigin[1]")
               .Define("capZ", "MCOrigin[2]")
@@ -387,37 +385,29 @@ def main(argv):
         Ngood = args.ngood
     Ncaps = nCaps.GetValue()
 
-    locCap = list(zip(cols["capX"], cols["capY"], cols["capZ"]))
+    capX = np.asarray(cols["capX"], dtype=float)
+    capY = np.asarray(cols["capY"], dtype=float)
+    capZ = np.asarray(cols["capZ"], dtype=float)
+    capE = np.asarray(cols["capE"], dtype=float)
+    capEvt = np.asarray(cols["MCEvt"]).astype(np.int64)
+    capPar = np.asarray(cols["MCParentID"]).astype(np.int64)
 
-    # ---- per-(event, parent) energy sums  ==  the old parentEnDict flush ------
-    keys = np.stack([cols["MCEvt"].astype(np.int64),
-                     cols["MCParentID"].astype(np.int64)], axis=1)
-
-    if len(keys):
-        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
-        NspectrumInd = np.bincount(inv, weights=cols["capE"])        # MeV, one entry per parent gamma
-        parentCnt    = np.bincount(inv)                              # gammas per parent (old parentCntDict)
-    else:
-        NspectrumInd = np.array([])
-        parentCnt    = np.array([])
-
-    NcapsInd = len(NspectrumInd)
+    def eKE_groups(mask):
+        """Per-(event, parent) energy sums of the selected particles inside a box == the old parentEnDict flush."""
+        if not mask.any():
+            return np.array([])
+        keys = np.stack([capEvt[mask], capPar[mask]], axis=1)
+        _, inv = np.unique(keys, axis=0, return_inverse=True)
+        return np.bincount(inv, weights=capE[mask])
 
     print("Ngood   =", Ngood)
-    print("Ncaps   =", Ncaps)
-    print("NcapsInd=", NcapsInd)
+    print("Ncaps (in LAr, before the box cut) =", Ncaps)
     df.Report().Print()      # nice cut-flow summary for free
 
+    # Energy deposited per primary, for each fiducial box (LArG4Ana EdepTree). EC 01-Jan-2027
+    edep_box, edep_all = edep.edep_results(filelist, boxes)
 
-    bins = np.arange(0.,10.10,0.10)   # MeV
-    h,b = np.histogram(NspectrumInd,bins=bins)
 
-
-    binsloc =  np.array([np.arange(fidvol[0][0],fidvol[0][1]+30.,30.), np.arange(fidvol[1][0],fidvol[1][1]+30.,30.), np.arange(fidvol[2][0],fidvol[2][1]+300,300.)],dtype=object)
-    if len(locCap):
-        hloc,bloc = np.histogramdd(np.array(locCap, dtype=float), bins=list(binsloc))
-    else:   # 0 entries: numpy 1.24 histogramdd rejects an empty sample. EC 30-Dec-2026
-        hloc,bloc = np.zeros(tuple(len(b) - 1 for b in binsloc)), list(binsloc)
 
     mydict = collections.OrderedDict()
     mydict["timestamp_utc"] = datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
@@ -425,7 +415,8 @@ def main(argv):
 
     mydict["nentries"] = Ntot
     mydict["nprimaries"] = Ngood
-    mydict["fiducialVolume"] = {"fidx":fidvol[0].tolist(),"fidy":fidvol[1].tolist(),"fidz":fidvol[2].tolist()}
+    mydict["fidBoxName"] = None       # set per box below
+    mydict["fiducialVolume"] = None
 
     print ("At the shoving return_sam into dict stage")
 
@@ -514,42 +505,48 @@ def main(argv):
 
     print("Ngood: " + str(Ngood))
     tsim = Ngood/mass2/1.E6/frac/IntSpec # 1E6 to convert to gms
-    tcapinv = NcapsInd/tsim ## was NcapsInd
-
     print ("tsim is thus: " + str(tsim) + " [sec]")
-    print ("n capture rate is: " + str(tcapinv) + " [1/sec]")
 
-    mydict["simfilepath0"] =  filelist[0]
-    mydict["ncaptures"] = NcapsInd ## was NcapsInd
-    mydict["hits"] = (h.tolist(),np.around(b,6).tolist())
-
-    tmp = bloc
-    for ii in range(len(bloc)):
-        tmp[ii] = bloc[ii].tolist()
-    mydict["location"] = (hloc.tolist(),tmp)
+    mydict["simfilepath0"] = filelist[0]
     mydict["primary"] = "gammas"
-
-
     mydict["massMaterial_gm"] = mass2*1.0E6
-    mydict["IntegratedSpectrum_invgm_ppb_sec"] = IntSpec 
+    mydict["IntegratedSpectrum_invgm_ppb_sec"] = IntSpec
     mydict["frac_ppb"] = frac
     mydict["simtime_sec"] = tsim
-    mydict["ncaptime_invsec"] = tcapinv
-
-### Finally, put a couple variables (redundantly) at top level, 26-Apr-2022.
     mydict["volume"] = Volume
     mydict["material"] = Material
+    mydict["edep_LAr"] = edep_all["edep_LAr"]          # Edep per primary, all sensitive LAr, no box
+    mydict["n_edep_LAr"] = edep_all["n_edep_LAr"]
 
-    
-    ### Now go write the json file.
+    # One JSON per fiducial box; everything above is the same in each. EC 01-Jan-2027
     prefix = 'bgdexp'
-    sample = Volume+"-"+Material  # 'coldCryoLayer1-gammas'
-    import json
-    fjout = prefix+'_'+sample+'_'+ mydict["nuclide"] +'.json'
-    with open(fjout, 'w') as fp:
-        json.dump(mydict, fp)
-
-    print ("Created file " + fjout + ".")
+    sample = Volume+"-"+Material
+    for box in boxes:
+        m = edep.in_box(capX, capY, capZ, box)
+        NspectrumInd = eKE_groups(m)
+        NcapsInd = len(NspectrumInd)
+        tcapinv = NcapsInd/tsim
+        e = edep.loc_edges(box)
+        hloc = (np.histogramdd(np.stack([capX[m], capY[m], capZ[m]], axis=1), bins=e)[0] if m.any()
+                else np.zeros([len(x) - 1 for x in e]))
+        eb = edep_box[box["name"]]
+        d = collections.OrderedDict(mydict)
+        d["fidBoxName"] = box["name"]
+        d["fiducialVolume"] = edep.fiducial_json(box)
+        d["fiducialMass_kg"] = edep.fiducial_mass_kg(box)   # LAr mass in the box (information only)
+        d["hits"] = eb["edep_fid"]                    # Edep in the box per primary: what bgexplorer plots
+        d["n_edep_fid"] = eb["n_edep_fid"]
+        d["n_edep_fid_above_10MeV"] = eb["n_edep_fid_above_10MeV"]
+        d["edep_location"] = eb["edep_location"]      # energy-weighted, 30x30x300 cm
+        d["hits_eKE"] = edep.hist_json(np.histogram(NspectrumInd, bins=edep.EBINS)[0])   # the old "hits"
+        d["location"] = edep.location_json(hloc, e)   # the old "location"
+        d["ncaptures"] = NcapsInd                     # entries of hits_eKE
+        d["ncaptime_invsec"] = tcapinv
+        print("[%s] hits_eKE entries %d (%.4g /s), edep_fid entries %d" % (box["name"], NcapsInd, tcapinv, eb["n_edep_fid"]))
+        fjout = prefix+'_'+sample+'_'+ d["nuclide"] +'_'+ box["name"] +'.json'
+        with open(fjout, 'w') as fp:
+            json.dump(d, fp)
+        print ("Created file " + fjout + ".")
 
 if __name__ == "__main__":
 

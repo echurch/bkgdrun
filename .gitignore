@@ -6,3 +6,20 @@
 TSFile*
 !**/gdml-ec/Radionuclides/
 !/gdml-ec/Radionuclides/
+# EC 01-Jan-2027: keep outputs, scratch and backups out of git
+__pycache__/
+*.pyc
+*.bak-*
+.bak-*/
+.old_*/
+slurm*/run/
+slurm*/run_*/
+slurm*/test_*/
+slurm*ana/output/
+slurm*ana/output_*/
+slurm*ana/work/
+slurm*ana/logs/
+slurm*ana/test_out*/
+bgexplorer/upload_*/
+bgexplorer/model_backups_*/
+pipeline_*/

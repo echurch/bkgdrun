@@ -2,11 +2,11 @@
 #SBATCH --job-name=j4bgexp
 #SBATCH --account=dunelb
 #SBATCH --partition=slurm
-#SBATCH --time=04:00:00
+#SBATCH --time=24:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=4G
+#SBATCH --mem=8G
 # --array, --output, --error, --chdir are supplied by submit.sh
 
 echo "=== Job ${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID} on $(hostname) at $(date) ==="

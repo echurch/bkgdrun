@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: ./submit.sh TOPDIR [max_concurrent_tasks]
+# Usage: [DRY_RUN=k|all] ./submit.sh TOPDIR [max_concurrent_tasks]
 #### Like: ./submit.sh ../slurmgamma/run
 #   TOPDIR defaults supply fcl_list.txt (one fcl path per line) and root_files/.
 #   Override with FCL_LIST=/path/list.txt and/or ROOT_DIR=/path/to/root_files
@@ -8,7 +8,7 @@ TOPDIR=$(cd "${1:?usage: submit.sh TOPDIR [max_concurrent]}" && pwd) || exit 1
 MAX_CONCURRENT=${2:-100}
 BKGD=$(cd "$SLURMANA/.." && pwd)
 FCL_LIST=${FCL_LIST:-$TOPDIR/fcl_list.txt}
-ROOT_DIR=${ROOT_DIR:-$BKGD/slurmgamma/run/root_files}
+ROOT_DIR=${ROOT_DIR:-$TOPDIR/root_files}   # EC 01-Jan-2027: follow TOPDIR
 [[ -f "$FCL_LIST" ]] || { echo "Missing $FCL_LIST"; exit 1; }
 
 # Only run fcls whose input root file already exists; skip the rest.
@@ -30,6 +30,19 @@ done < "$FCL_LIST"
 FCL_LIST="$RUN_LIST"
 N=$(grep -c . "$FCL_LIST")
 (( N > 0 )) || { echo "No fcl has its root file yet; nothing to submit"; rm -f "$RUN_LIST"; exit 1; }
+
+# DRY_RUN=k: show the j4bgexp arguments for k tasks spread over the list (DRY_RUN=all for every task),
+# without submitting anything. EC 31-Dec-2026
+if [[ -n "$DRY_RUN" ]]; then
+    if [[ "$DRY_RUN" == all ]]; then TASKS=$(seq 1 $N)
+    else K=$(( DRY_RUN < N ? DRY_RUN : N )); TASKS=$(for ((j=0;j<K;j++)); do echo $(( 1 + (K>1 ? j*(N-1)/(K-1) : 0) )); done | sort -nu); fi
+    echo "DRY RUN: $N tasks would be submitted from $FCL_LIST; showing tasks:" $TASKS
+    for t in $TASKS; do
+        echo; echo "======== task $t"
+        DRY_RUN=1 bash "$SLURMANA/run_in_container.sh" "$(sed -n "${t}p" "$FCL_LIST")" "$ROOT_DIR" "${OUTPUT_DIR:-$SLURMANA/output}" "$SLURMANA/work/dryrun_$t"
+    done
+    rm -f "$RUN_LIST"; exit 0
+fi
 
 # Single output directory for the json files (override: OUTPUT_DIR=/path ./submit.sh ...)
 OUTPUT_DIR=${OUTPUT_DIR:-$SLURMANA/output}

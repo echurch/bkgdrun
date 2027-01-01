@@ -18,13 +18,30 @@ ls $IN*-hist*.root >/dev/null 2>&1 || { echo "No input matches $IN*-hist*.root";
 NEV=$(grep -l "^FCL *: *$FCL\$" "$(dirname "$ROOT_DIR")"/logs/*.out 2>/dev/null | xargs -r grep -h 'TrigReport Events total' | tail -1 | awk '{print $5}')
 echo "FCL=$FCL"; echo "-i $IN"; echo "nevents from sim log: ${NEV:-<not found, using max MCEvt>}"
 
+J4_CMD=(python3 "$SLURMANA/j4bgexp.py" -f "$FCL" -i "$IN")
+[[ -n "$NEV" ]] && J4_CMD+=(-n "$NEV")
+# DRY_RUN=1: print the j4bgexp command and its inputs, then stop (no setup, no lar). EC 31-Dec-2026
+if [[ -n "$DRY_RUN" ]]; then
+    echo "DRY RUN: would run in $WORK:"; printf '  %q' "${J4_CMD[@]}"; echo
+    echo "  input root files ($IN*-hist*.root):"
+    for f in $IN*-hist*.root; do
+        age=$(( ( $(date +%s) - $(stat -c %Y "$f") ) / 60 ))
+        printf '    %-90s %8.1f MB  %s%s\n' "$(basename "$f")" "$(stat -c %s "$f" | awk '{print $1/1e6}')" "$(date -d @$(stat -c %Y "$f") +%F_%R)" "$( (( age < 15 )) && echo '  <- modified <15 min ago, may still be written')"
+    done
+    echo "  sim logs whose FCL line matches (last one is used):"
+    for l in $(grep -l "^FCL *: *$FCL\$" "$(dirname "$ROOT_DIR")"/logs/*.out 2>/dev/null); do
+        if grep -q 'TrigReport Events total' "$l"; then st="done, $(grep -h 'TrigReport Events total' "$l" | tail -1 | awk '{print $5}') events"
+        else st="NO TrigReport: still running, or died"; fi
+        echo "    $(basename "$l"): $st"
+    done
+    exit 0
+fi
+
 cd "$WORKER_DIR" || exit 1
 source "$V/setup_grid.sh"
 export FHICL_FILE_PATH="$(dirname "$FCL"):${FHICL_FILE_PATH}"
 
 mkdir -p "$WORK" "$OUTPUT_DIR" && cd "$WORK" || exit 1
-J4_CMD=(python3 "$SLURMANA/j4bgexp.py" -f "$FCL" -i "$IN")
-[[ -n "$NEV" ]] && J4_CMD+=(-n "$NEV")
 echo "Running in $PWD on $(hostname):"; printf '%q ' "${J4_CMD[@]}"; echo
 "${J4_CMD[@]}"
 STATUS=$?
