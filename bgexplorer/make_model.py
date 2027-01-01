@@ -6,6 +6,7 @@ Model layout (what bgmodelbuilder's BgModel.buildfromdict expects, as in a model
      Assembly Gammas | Neutrons
       Component <upload tag>  mass "<mass_kg> kg", material
         CombinedSpec <tag>_<nuclide>  ->  RadioactiveContam <nuclide>  rate "<rate_Bq_per_kg> Bq/kg"
+        (K40/Co60: <nuclide> is "U238" with the true K40/Co60 rate -- see KLUGE below)
 The server then matches each (component, spec) to datasets with {volume: component name,
 nuclide: spec name}, i.e. to the upload copies with that volume tag. Internal-source rows are
 skipped (their JSONs cannot give bgexplorer a livetime).
@@ -43,8 +44,19 @@ def newid():
 
 SUBASSEMBLY = {"gammas": "Gammas", "neutrons": "Neutrons"}
 
+# KLUGE (EC 01-Jan-2027), the model half of the one in prepare_upload.py (read that block first).
+# bgtest01 cannot compute a livetime for K40/Co60, so prepare_upload.py uploads those datasets labelled
+# U238 with their IntegratedSpectrum rescaled, and writes spec_nuclide = "U238" in rates_<box>.csv.
+# Here the spec (and subspec) that must match those datasets is therefore NAMED "U238", while its rate
+# is the TRUE K40/Co60 activity: activities.csv is looked up with the true nuclide (column `nuclide`).
+# The component name (..._K40asU238_...) is what tells the reader which nuclide it really is.
+# Rows for these nuclides WITHOUT the relabel (old rates files, or prepare_upload.py --no-relabel)
+# would get livetime 0 on bgtest01 and garbage rates, so they are skipped here unless
+# --allow-unrelabelled (for when the server has learned the nuclides).
+NEEDS_RELABEL = {"K40", "Co60"}
 
-def build(rows, name, description, simsdb, exclude=()):
+
+def build(rows, name, description, simsdb, exclude=(), allow_unrelabelled=False):
     """Assembly <name> -> sub-assemblies Gammas / Neutrons -> components. The sub-assemblies let
     bgexplorer show gamma-only / neutron-only spectra (getspectrum/...?componentid=<sub-assembly id>)."""
     root = newid()
@@ -55,6 +67,13 @@ def build(rows, name, description, simsdb, exclude=()):
     skipped = []
     for r in rows:
         if r["primary"] == "internal" or not r.get("rate_Bq_per_kg") or r["nuclide"] in exclude:
+            skipped.append(r)
+            continue
+        if (r["nuclide"] in NEEDS_RELABEL and (r.get("spec_nuclide") or r["nuclide"]) == r["nuclide"]
+                and not allow_unrelabelled):
+            print(f"  skipping {r['component']} {r['nuclide']}: not relabelled as U238 (KLUGE), the server "
+                  "would give it livetime 0")
+            r["_skip"] = "unrelabelled"
             skipped.append(r)
             continue
         bycomp.setdefault(r["component"], []).append(r)
@@ -76,8 +95,11 @@ def build(rows, name, description, simsdb, exclude=()):
         comps[sub[prim]]["components"].append({"component": cid})
         for r in rr:
             sid, subid = newid(), newid()
-            specs[sid] = {"name": f"{tag}_{r['nuclide']}", "__class__": "CombinedSpec", "category": "RadioactiveContam",
-                          "subspecs": [{"_id": subid, "name": r["nuclide"], "__class__": "RadioactiveContam",
+            # spec/subspec name = the nuclide the DATASET carries: "U238" for KLUGE rows (true K40/Co60),
+            # otherwise the true nuclide. bgexplorer matches datasets on this name.
+            snuc = r.get("spec_nuclide") or r["nuclide"]
+            specs[sid] = {"name": f"{tag}_{snuc}", "__class__": "CombinedSpec", "category": "RadioactiveContam",
+                          "subspecs": [{"_id": subid, "name": snuc, "__class__": "RadioactiveContam",
                                         "rate": f"{float(r['rate_Bq_per_kg']):.6g} Bq/kg"}]}
             comps[cid]["specs"].append({"spec": sid})
     model = {"name": name, "description": description, "simsdb": simsdb, "assemblyroot": root,
@@ -189,8 +211,10 @@ def main():
     p.add_argument("--rates", required=True, help="rates_<fidbox>.csv from prepare_upload.py (edit rate_Bq_per_kg first)")
     p.add_argument("--activities", help="activities.csv (one row per volume_orig, nuclide); overrides rate_Bq_per_kg")
     p.add_argument("--fallback-sim-rate", action="store_true", help="components without an activity keep the sim's rate")
-    p.add_argument("--exclude-nuclides", default="K40,Co60",
-                   help="comma list left out of the model (default K40,Co60: bgtest01 gives them livetime 0); '' for none")
+    p.add_argument("--exclude-nuclides", default="",
+                   help="comma list of (true) nuclides left out of the model, e.g. K40,Co60")
+    p.add_argument("--allow-unrelabelled", action="store_true",
+                   help="keep K40/Co60 rows that were NOT relabelled as U238 (only once bgtest01 handles them)")
     p.add_argument("--name", required=True)
     p.add_argument("--description", default="")
     p.add_argument("--simsdb", default="testing", choices=("testing", "default"))
@@ -205,11 +229,15 @@ def main():
     if a.activities:
         apply_activities(rows, a.activities, a.fallback_sim_rate)
     exclude = {x.strip() for x in a.exclude_nuclides.split(",") if x.strip()}
-    model, ncomp, nspec, skipped = build(rows, a.name, a.description or f"from {a.rates}", a.simsdb, exclude)
+    model, ncomp, nspec, skipped = build(rows, a.name, a.description or f"from {a.rates}", a.simsdb, exclude,
+                                         a.allow_unrelabelled)
     nint = sum(r["primary"] == "internal" for r in skipped)
     nexc = sum(r["primary"] != "internal" and r["nuclide"] in exclude for r in skipped)
-    print(f"{a.name}: {ncomp} components, {nspec} specs; skipped {len(skipped)} rows "
-          f"({nint} internal, {nexc} excluded nuclides {sorted(exclude)}, {len(skipped) - nint - nexc} without a rate)")
+    nunr = sum(r.get("_skip") == "unrelabelled" for r in skipped)
+    nklu = sum(1 for r in rows if (r.get("spec_nuclide") or r["nuclide"]) != r["nuclide"] and r not in skipped)
+    print(f"{a.name}: {ncomp} components, {nspec} specs ({nklu} KLUGE K40/Co60-as-U238); skipped {len(skipped)} rows "
+          f"({nint} internal, {nexc} excluded {sorted(exclude)}, {nunr} K40/Co60 not relabelled, "
+          f"{len(skipped) - nint - nexc - nunr} without a rate)")
     if a.out:
         json.dump(model, open(a.out, "w"), indent=1)
         print("wrote", a.out)

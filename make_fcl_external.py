@@ -146,19 +146,22 @@ def capped(bq, b, cap):
     return (bq, n, 1.0) if n <= cap else (cap / (box_volume(b) * WINDOW_S), n, cap / n)
 
 
-# Gamma nuclides kept out of production: bgexplorer (bgtest01) cannot compute a livetime for them
-# (no Bq/(g ppb) unit for 40K / 60Co), so their fcls live in fcl-gammas/aside_K40_Co60/, where
-# slurmgamma/submit.sh (find -maxdepth 1) does not see them. Move them back and empty this set to
-# run them again. EC 01-Jan-2027
-ASIDE_NUCLIDES = {"40K", "60Co"}
+# Gamma nuclides kept out of production go to fcl-gammas/aside_K40_Co60/, where slurmgamma/submit.sh
+# (find -maxdepth 1) does not see them. Used 01-Jan-2027 for 40K/60Co while bgtest01 gave them
+# livetime 0; emptied the same day, once bgexplorer/prepare_upload.py learned to upload them
+# labelled as U238 (see the KLUGE comment there). Put nuclides back in here to set them aside again.
+ASIDE_NUCLIDES = set()
 ASIDE_DIR = os.path.join("fcl-gammas", "aside_K40_Co60")
 
 
 def main():
     bb = read_bboxes()
-    os.makedirs(os.path.join(BKGD, ASIDE_DIR), exist_ok=True)
+    if ASIDE_NUCLIDES:
+        os.makedirs(os.path.join(BKGD, ASIDE_DIR), exist_ok=True)
     # ---- 1. existing fcls: v8 GDML + tight box -----------------------------------------------
     for d in ("fcl-gammas", "fcl-neutrons", ASIDE_DIR):
+        if not os.path.isdir(os.path.join(BKGD, d)):
+            continue
         for fn in sorted(os.listdir(os.path.join(BKGD, d))):
             if not fn.endswith(".fcl"):
                 continue

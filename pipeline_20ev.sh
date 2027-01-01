@@ -14,10 +14,12 @@
 #
 # Stages (each writes $STATE/<stage>.done, so resubmitting this script resumes after the last finished stage):
 #   0 park   move the previous slurm{gamma,neutron,internal}/run and slurm*ana/output out of the way (suffix _pre$TAG)
-#   1 sims   submit the 3 sim arrays with LAR_Nevts="-n $NEV", wait; one RERUN=1 pass for missing root files, wait
+#   1 sims   submit the 3 sim arrays with LAR_Nevts="-n $NEV" (or, with SIM_JOBS=<ids>, attach to sims already
+#            submitted), wait; one RERUN=1 pass for missing root files, wait
 #   2 ana    submit the 3 ana arrays over the full fcl lists, wait; resubmit failed ana tasks once, wait
 #   3 upload prepare_upload.py --suffix $TAG, upload_simdata.py to the `testing` simulations db
-#   4 models make_model.py --import EC_v8_${TAG}_fid5cm / _fid100cm (simsdb testing, activities_JR_22May2025.csv)
+#   4 models make_model.py --import EC_v8_${TAG}_fid5cm / _fid100cm (simsdb testing, activities_JR_22May2025.csv);
+#            K40/Co60 go in via the U238-label KLUGE of prepare_upload.py / make_model.py
 # Progress: $STATE/pipeline.log (one line per step) and the slurm output file of this job.
 set -u
 BKGD=/rcfs/projects/dunelb/chur558/containers/worker/duneec/v10_17_01/bkgdrun
@@ -63,6 +65,15 @@ fi
 # ---- 1. sims ---------------------------------------------------------------------------------------
 if ! isdone sims; then
     ids=""
+    if [[ -n "${SIM_JOBS:-}" ]]; then
+        # attach mode: the sims were submitted already (job ids in SIM_JOBS, colon-separated: sbatch --export=ALL,SIM_JOBS=1:2:3) and
+        # slurm*/run/fcl_list_all.txt already lists every fcl of this production
+        for k in gamma neutron internal; do
+            [[ -s "slurm$k/run/fcl_list_all.txt" ]] || die "SIM_JOBS given but slurm$k/run/fcl_list_all.txt missing"
+        done
+        ids=$(echo "$SIM_JOBS" | tr ",:" "  ")   # colon-separated on sbatch --export (which splits on commas)
+        log "attaching to already-submitted sim jobs: $ids"
+    else
     for k in gamma neutron internal; do
         out=$(cd "slurm$k" && LAR_Nevts="-n $NEV" LAR_Nevts_fShell="-n $NEV" ./submit.sh 2>&1)
         echo "$out" >> "$LOG"
@@ -70,6 +81,7 @@ if ! isdone sims; then
         cp "slurm$k/run/fcl_list.txt" "slurm$k/run/fcl_list_all.txt"
         log "slurm$k: job $j, $(wc -l < "slurm$k/run/fcl_list_all.txt") fcls"; ids+=" $j"
     done
+    fi
     wait_jobs $ids
     ids=""
     for k in gamma neutron internal; do
@@ -130,7 +142,7 @@ fi
 if ! isdone models; then
     for b in fid5cm fid100cm; do
         python3 bgexplorer/make_model.py --rates "$UP/rates_$b.csv" --activities "$ACT" --name "EC_v8_${TAG}_$b" \
-            --description "$NEV-event v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40 and Co60 left out (bgtest01 gives them livetime 0). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
+            --description "$NEV-event v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
             --simsdb testing --out "$UP/model_$b.json" --import --comment "pipeline $TAG" 2>&1 | grep -v '^  note' >> "$LOG" \
             || die "make_model $b failed"
     done
