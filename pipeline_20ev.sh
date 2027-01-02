@@ -11,6 +11,9 @@
 # Unattended sims -> ana -> bgexplorer upload + models, as one Slurm job. EC 01-Jan-2027
 #
 #   sbatch pipeline_20ev.sh                 (NEV=20 TAG=20ev by default; override with --export=ALL,NEV=..,TAG=..)
+#   sbatch --time=7-00:00:00 --export=ALL,NEV=default,TAG=prod1 pipeline_20ev.sh
+#                                           (production: NEV=default uses each slurm*/submit.sh default event count,
+#                                            gamma 500, neutron 600, internal 8000 as of 01-Jan-2027)
 #
 # Stages (each writes $STATE/<stage>.done, so resubmitting this script resumes after the last finished stage):
 #   0 park   move the previous slurm{gamma,neutron,internal}/run and slurm*ana/output out of the way (suffix _pre$TAG)
@@ -25,6 +28,9 @@
 set -u
 BKGD=/rcfs/projects/dunelb/chur558/containers/worker/duneec/v10_17_01/bkgdrun
 NEV=${NEV:-20}
+NEVENV=()      # NEV=default: leave LAR_Nevts unset so every slurm*/submit.sh uses its own default
+[[ "$NEV" != default ]] && NEVENV=(LAR_Nevts="-n $NEV" LAR_Nevts_fShell="-n $NEV")
+if [[ "$NEV" == default ]]; then NEVDESC="production (submit.sh default events: gamma $(sed -n 's/^LAR_Nevts=.*-n \([0-9]*\).*/\1/p' slurmgamma/submit.sh 2>/dev/null), neutron $(sed -n 's/^LAR_Nevts=.*-n \([0-9]*\).*/\1/p' slurmneutron/submit.sh 2>/dev/null), internal $(sed -n 's/^LAR_Nevts=.*-n \([0-9]*\).*/\1/p' slurminternal/submit.sh 2>/dev/null))"; else NEVDESC="$NEV-event"; fi
 TAG=${TAG:-20ev}
 STATE=${STATE:-$BKGD/pipeline_$TAG}
 POLL=${POLL:-120}
@@ -77,7 +83,7 @@ if ! isdone sims; then
         log "attaching to already-submitted sim jobs: $ids"
     else
     for k in gamma neutron internal; do
-        out=$(cd "slurm$k" && LAR_Nevts="-n $NEV" LAR_Nevts_fShell="-n $NEV" ./submit.sh 2>&1)
+        out=$(cd "slurm$k" && env ${NEVENV[@]+"${NEVENV[@]}"} ./submit.sh 2>&1)
         echo "$out" >> "$LOG"
         j=$(echo "$out" | jobid_of); [[ -n "$j" ]] || die "slurm$k submit failed"
         cp "slurm$k/run/fcl_list.txt" "slurm$k/run/fcl_list_all.txt"
@@ -87,7 +93,7 @@ if ! isdone sims; then
     wait_jobs $ids
     ids=""
     for k in gamma neutron internal; do
-        out=$(cd "slurm$k" && RERUN=1 LAR_Nevts="-n $NEV" LAR_Nevts_fShell="-n $NEV" ./submit.sh 2>&1)
+        out=$(cd "slurm$k" && env RERUN=1 ${NEVENV[@]+"${NEVENV[@]}"} ./submit.sh 2>&1)
         echo "$out" >> "$LOG"
         j=$(echo "$out" | jobid_of)
         if [[ -n "$j" ]]; then log "slurm$k: rerun job $j for $(grep -c '^Re-run:' <<< "$out") fcls"; ids+=" $j"
@@ -154,7 +160,7 @@ fi
 if ! isdone models; then
     for b in $BOXES; do
         python3 bgexplorer/make_model.py --rates "$UP/rates_$b.csv" --activities "$ACT" --name "EC_v8_${TAG}_$b" \
-            --description "$NEV-event v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
+            --description "$NEVDESC v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
             --simsdb testing --out "$UP/model_$b.json" --import --comment "pipeline $TAG" 2>&1 | grep -v '^  note' >> "$LOG" \
             || die "make_model $b failed"
     done
