@@ -121,9 +121,16 @@ if ! isdone ana; then
         fi
     done
     wait_jobs $ids
+    short=0
     for k in gamma neutron internal; do
-        log "slurm${k}ana: $(ls slurm${k}ana/output/bgdexp_*fid5cm.json 2>/dev/null | wc -l) fid5cm + $(ls slurm${k}ana/output/bgdexp_*fid100cm.json 2>/dev/null | wc -l) fid100cm JSONs for $(wc -l < "slurm$k/run/fcl_list_all.txt") fcls"
+        n5=$(ls slurm${k}ana/output/bgdexp_*fid5cm.json 2>/dev/null | wc -l); n100=$(ls slurm${k}ana/output/bgdexp_*fid100cm.json 2>/dev/null | wc -l)
+        nf=$(wc -l < "slurm$k/run/fcl_list_all.txt")
+        log "slurm${k}ana: $n5 fid5cm + $n100 fid100cm JSONs for $nf fcls"
+        (( n5 == nf && n100 == nf )) || short=1
     done
+    # (added 01-Jan-2027: the 20ev run built its models without the 17 K40/Co60 fcls because their ana failed
+    #  twice and this was only logged) -- a missing JSON stops here, before anything is uploaded
+    (( short == 0 )) || die "ana JSONs missing for some fcls (see slurm*ana/logs); fix, then resubmit this script to resume at ana"
     done_ ana
 fi
 
