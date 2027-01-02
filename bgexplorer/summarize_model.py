@@ -25,6 +25,7 @@ Usage:
         --csv contributors.csv --plot-dir .
 """
 import argparse
+import collections
 import csv
 import glob
 import io
@@ -104,13 +105,14 @@ def model_rows(s, base, name, version, upload_glob=None, box=None):
             nuc = mk.group(1)
         vol = comp.split("_")[0]
         r = mkrow(cat.get(comp, "?"), vol, nuc, comp, bins, rates, errs)
-        if r["category"] == "Neutrons" and upload_glob:
-            fn = find_upload_json(upload_glob, box, comp, q["nuclide"])
+        fn = find_upload_json(upload_glob, box, comp, q["nuclide"]) if upload_glob else None
+        if fn:
+            dj = json.load(open(fn))
+            r["n_edep_fid"] = dj.get("n_edep_fid")          # simulated primaries depositing in the box
             lt = float(str(v.get("livetime", "0")).split()[0]) * YEAR_S
-            if fn and lt > 0:
-                nc = json.load(open(fn)).get("ncaptures")
-                if nc is not None:
-                    r.update(ncaptures=nc, capture_Hz=nc / lt, capture_err=nc ** 0.5 / lt)
+            nc = dj.get("ncaptures")
+            if r["category"] == "Neutrons" and nc is not None and lt > 0:
+                r.update(ncaptures=nc, capture_Hz=nc / lt, capture_err=nc ** 0.5 / lt)
         rows.append(r)
     return rows, bad, m.get("version")
 
@@ -154,6 +156,44 @@ def table(rows, top, title):
     return out
 
 
+def volume_table(rows, top, title, captures=False):
+    """Contributors summed over nuclides per volume: rate above every threshold (+ captures), ranked by
+    the rate above 0. 'box deposits' = simulated primaries with Edep in the box (few = poorly measured)."""
+    out = [f"\n### {title}\n"]
+    if not rows:
+        return out + ["(none)\n"]
+    agg = {}
+    for r in rows:
+        a = agg.setdefault(r["volume"], collections.defaultdict(float))
+        for t in THRESH:
+            a[f"R{t:g}"] += r[f"R{t:g}"]
+            a[f"E{t:g}"] += r[f"E{t:g}"] ** 2
+        a["n"] += r.get("n_edep_fid") or 0
+        if "capture_Hz" in r:
+            a["C"] += r["capture_Hz"]; a["CE"] += r["capture_err"] ** 2; a["nc"] += r["ncaptures"]
+    tot = collections.defaultdict(float)
+    for a in agg.values():
+        for k, x in a.items():
+            tot[k] += x
+    pm = lambda v, v2: (f"{v:.3g} ± {v2 ** 0.5:.2g}" if v2 ** 0.5 > 0.1 * v else f"{v:.3g}") if v else "0"
+    pct = lambda v, t: f" ({100 * v / t:.0f}%)" if (t and v) else ""
+    hdr = ["volume"] + [f"≥ {t:g} MeV [Hz]" for t in THRESH] + (["captures in box [Hz]"] if captures else []) + ["box deposits"]
+    out.append("| " + " | ".join(hdr) + " |")
+    out.append("|" + "---|" * len(hdr))
+    for vol, a in sorted(agg.items(), key=lambda kv: -kv[1]["R0"])[:top]:
+        cells = [vol] + [pm(a[f"R{t:g}"], a[f"E{t:g}"]) + pct(a[f"R{t:g}"], tot[f"R{t:g}"]) for t in THRESH]
+        if captures:
+            cells.append(pm(a["C"], a["CE"]) + pct(a["C"], tot["C"]) + f" [{int(a['nc'])} sim.]")
+        cells.append(f"{int(a['n'])}")
+        out.append("| " + " | ".join(cells) + " |")
+    cells = ["**total**"] + [pm(tot[f"R{t:g}"], tot[f"E{t:g}"]) for t in THRESH]
+    if captures:
+        cells.append(pm(tot["C"], tot["CE"]))
+    cells.append(f"{int(tot['n'])}")
+    out.append("| " + " | ".join(cells) + " |")
+    return out
+
+
 def capture_table(rows, top, title):
     out = [f"\n### {title}\n"]
     rr = [r for r in rows if "capture_Hz" in r]
@@ -165,11 +205,11 @@ def capture_table(rows, top, title):
     n = sum(r["ncaptures"] for r in rr)
     lead = sorted((r for r in rr if r["capture_Hz"] > 0), key=lambda r: -r["capture_Hz"])[:top]
     pm = lambda v, dv: f"{v:.3g} ± {dv:.2g}" if dv > 0.1 * v else f"{v:.3g}"
-    out.append("| captures in LAr in the box | total rate [Hz] | per day | leading contributors (volume nuclide: Hz, % of total; ± = stat. error, shown when > 10%) |")
-    out.append("|---|---|---|---|")
+    out.append("| captures in LAr in the box | total rate [Hz] | per day | per year | leading contributors (volume nuclide: Hz, % of total; ± = stat. error, shown when > 10%) |")
+    out.append("|---|---|---|---|---|")
     txt = "; ".join(f"{_label(r)}: {pm(r['capture_Hz'], r['capture_err'])} ({100 * r['capture_Hz'] / tot:.0f}%)"
                     for r in lead) or "—"
-    out.append(f"| {n} simulated captures | {pm(tot, etot)} | {tot * 86400:.3g} | {txt} |")
+    out.append(f"| {n} simulated captures (unweighted) | {pm(tot, etot)} | {tot * 86400:.3g} | {tot * YEAR_S:.3g} | {txt} |")
     if miss:
         out.append(f"\n(no ncaptures for {len(miss)} matches: {', '.join(miss[:6])})")
     return out
@@ -324,6 +364,9 @@ def main():
             lines.append(f"\n{len(bad)} matches without a livetime, left out: {bad[:6]}")
         for c in ("Gammas", "Neutrons"):
             lines += table([r for r in rows if r["category"] == c], a.top, f"{c} (model {name})")
+        for c, cap in (("Gammas", False), ("Neutrons", True)):
+            lines += volume_table([r for r in rows if r["category"] == c], 6,
+                                  f"{c} by volume (model {name}; summed over nuclides, ranked by the rate above 0)", captures=cap)
         lines += capture_table([r for r in rows if r["category"] == "Neutrons"], a.top,
                                f"Neutron captures (model {name}; captures in LAr inside the box, model activities)")
         if a.internal_dir and box:
@@ -349,6 +392,17 @@ def main():
                                     os.path.join(a.plot_dir, f"{name}_neutron_captures.png")):
                 lines.append(f"\n![{os.path.basename(fn)}]({os.path.basename(fn)})")
         allrows += rows
+    # neutron captures, all models (boxes) side by side
+    caps = []
+    for name in a.model:
+        rr = [r for r in allrows if r["model"] == name and "capture_Hz" in r]
+        if rr:
+            c = sum(r["capture_Hz"] for r in rr); e = sum(r["capture_err"] ** 2 for r in rr) ** 0.5
+            lead = max(rr, key=lambda r: r["capture_Hz"])
+            caps.append(f"| {name} | {c:.3g} ± {e:.2g} | {c * 86400:.3g} | {c * YEAR_S:.3g} | {_label(lead)} ({100 * lead['capture_Hz'] / c:.0f}%) |")
+    if caps:
+        lines += ["\n## Neutron captures in LAr inside the box, all boxes (model activities)\n",
+                  "| model | captures [Hz] | per day | per year | largest contributor |", "|---|---|---|---|---|"] + caps
     txt = "\n".join(lines)
     print(txt)
     if a.out:
