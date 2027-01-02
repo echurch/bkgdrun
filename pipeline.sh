@@ -2,7 +2,7 @@
 #SBATCH --job-name=duneec-pipeline
 #SBATCH --account=dunelb
 #SBATCH --partition=shared
-#SBATCH --time=72:00:00
+#SBATCH --time=7-00:00:00           # production: ~39 h sims + possible ~40 h rerun pass + ana
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
@@ -10,8 +10,8 @@
 #
 # Unattended sims -> ana -> bgexplorer upload + models, as one Slurm job. EC 01-Jan-2027
 #
-#   sbatch pipeline_20ev.sh                 (NEV=20 TAG=20ev by default; override with --export=ALL,NEV=..,TAG=..)
-#   sbatch --time=7-00:00:00 --export=ALL,NEV=default,TAG=prod1 pipeline_20ev.sh
+#   sbatch pipeline.sh                 (NEV=20 TAG=20ev by default; override with --export=ALL,NEV=..,TAG=..)
+#   sbatch --export=ALL,NEV=default,TAG=prod1 pipeline.sh
 #                                           (production: NEV=default uses each slurm*/submit.sh default event count,
 #                                            gamma 500, neutron 600, internal 8000 as of 01-Jan-2027)
 #
@@ -160,7 +160,7 @@ fi
 if ! isdone models; then
     for b in $BOXES; do
         python3 bgexplorer/make_model.py --rates "$UP/rates_$b.csv" --activities "$ACT" --name "EC_v8_${TAG}_$b" \
-            --description "$NEVDESC v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
+            --description "$NEVDESC v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
             --simsdb testing --out "$UP/model_$b.json" --import --comment "pipeline $TAG" 2>&1 | grep -v '^  note' >> "$LOG" \
             || die "make_model $b failed"
     done

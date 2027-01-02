@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
 #
-# Leading-contributor summary of the pipeline's two models, after pipeline_20ev.sh. EC 01-Jan-2027
-#   sbatch --dependency=afterok:<pipeline job id> summarize_20ev.sh      (TAG=20ev by default)
+# Leading-contributor summary of the pipeline's models (one per box), after pipeline.sh. EC 01-Jan-2027
+#   sbatch --dependency=afterok:<pipeline job id> summarize.sh      (TAG=20ev by default)
 # Writes $STATE/summary/: summary.md (tables above 0/0.5/1/3/5/9 MeV for gammas, neutrons, internals, alphas, with
 # stat. errors), contributors.csv (every contributor), <model>_<category>_{spectrum,thresholds}.png
 set -u

@@ -27,5 +27,5 @@ for b in fid5cm fid100cm; do
 done
 log "models re-imported; re-running summary"
 mv pipeline_$TAG/summary pipeline_$TAG/summary_noK40Co60
-bash summarize_20ev.sh || die "summary failed"
+bash summarize.sh || die "summary failed"
 log "done"

@@ -6,7 +6,9 @@ the scripts refuse it unless `--really-default`). Models are shared by everyone 
 
 ## After the analysis jobs end
 
-Run these from `bkgdrun/`. `pipeline_20ev.sh` does steps 2–5 automatically, after the sims and the ana.
+Run these from `bkgdrun/`. The full workflow (sims → ana → steps 2–5 → summary) runs unattended as
+`pipeline.sh` + `summarize.sh`; see [../README.md](../README.md). This table is what they do after the ana, for
+running or redoing a step by hand.
 
 | # | Step | Command | Reads | Writes / does |
 |---|------|---------|-------|---------------|
@@ -16,7 +18,7 @@ Run these from `bkgdrun/`. `pipeline_20ev.sh` does steps 2–5 automatically, af
 | 4 | Upload to the simulation db | `python3 bgexplorer/upload_simdata.py upload_<tag>/fid5cm/*.json upload_<tag>/fid100cm/*.json` (`--dry-run` first) | upload copies | POST `/dune/simulations/testing/api/upload`; prints entries/errors; `upload_log_testing.json` |
 | 5 | Build and import the models | `python3 bgexplorer/make_model.py --rates upload_<tag>/rates_fid5cm.csv --activities bgexplorer/activities_JR_22May2025.csv --name EC_v8_<tag>_fid5cm --simsdb testing --import` (again for `fid0cm` and `fid100cm`) | `rates_<box>.csv`, activities | Model JSON (`--out`); creates + saves the model on the server. A second import under the same name becomes the next version |
 | 6 | Check | `curl http://bgtest01.pnl.gov/dune/explore/<name>/<version>/export` | — | Every `simdata` entry should have status `newmatch`, and none `error` |
-| 7 | Summarize leading contributors | `python3 bgexplorer/summarize_model.py --model EC_v8_<tag>_fid5cm --model EC_v8_<tag>_fid100cm --internal-dir slurminternalana/output --out summary.md --csv contributors.csv --plot-dir <dir>` (`summarize_20ev.sh` as a Slurm job) | models on the server, internal ana JSONs | Rates above 0/0.5/1/3/5/9 MeV Edep per contributor (± stat.) for gammas, neutrons, internals, internal alphas; per-volume tables (gammas; neutrons with captures and box-deposit counts); neutron capture rate in the box (ncaptures / server livetime, i.e. at the model activities) per box, per day, per year; spectrum, threshold and capture PNGs |
+| 7 | Summarize leading contributors | `python3 bgexplorer/summarize_model.py --model EC_v8_<tag>_fid0cm --model EC_v8_<tag>_fid5cm --model EC_v8_<tag>_fid100cm --internal-dir slurminternalana/output --out summary.md --csv contributors.csv --plot-dir <dir>` (`summarize.sh` as a Slurm job) | models on the server, internal ana JSONs | Rates above 0/0.5/1/3/5/9 MeV Edep per contributor (± stat.) for gammas, neutrons, internals, internal alphas; per-volume tables (gammas; neutrons with captures and box-deposit counts); neutron capture rate in the box (ncaptures / server livetime, i.e. at the model activities) per box, per day, per year; spectrum, threshold and capture PNGs |
 | 8 | Clean up (optional) | `python3 bgexplorer/delete_models.py <names> \| --regex RE \| --all --keep RE [--version V]`, then `--yes` | — | Deletes model versions, newest first. **No undo**; list first. Datasets cannot be deleted this way |
 
 ### Fiducial boxes
@@ -93,5 +95,5 @@ and `make_model.py --allow-unrelabelled`, then re-upload. The code comments mark
 | `summarize_model.py` | leading contributors above Edep thresholds: markdown tables, CSV, PNG plots. Internals come from the ana JSONs at the fcl activities |
 | `delete_models.py` | list/delete model versions (`--all --keep RE`, `--version`) |
 | `activities_JR_22May2025.csv` | the activities used for the models |
-| `../pipeline_20ev.sh` | unattended Slurm driver: sims → ana → upload → models, resumable by stage |
-| `../summarize_20ev.sh` | Slurm job for step 7: `sbatch --dependency=afterok:<pipeline job> summarize_20ev.sh` → `pipeline_<tag>/summary/` |
+| `../pipeline.sh` | unattended Slurm driver: sims → ana → upload → models, resumable by stage |
+| `../summarize.sh` | Slurm job for step 7: `sbatch --dependency=afterok:<pipeline job> summarize.sh` → `pipeline_<tag>/summary/` |
