@@ -8,7 +8,7 @@ So each upload copy gets its own `volume` tag:
     <volume>_<g|n|i>_<fidbox>[_<suffix>]     e.g.  volRadioRockShell_g_fid5cm_2ev
 
 (internals: <source set>_i_<fidbox>[_<suffix>], e.g. 210Bi_CathodeMeshLow_i_fid5cm_2ev, since
-their volume field is shared by several sets), (K40/Co60: <volume>_<g|n>_<K40|Co60>asU238_<fidbox>[_<suffix>], see KLUGE below), which keeps gammas, neutrons and internals, the two fiducial boxes, and this production
+their volume field is shared by several sets), (K40/Co60: <volume>_<g|n>_<K40|Co60>asU238_<fidbox>[_<suffix>], see KLUGE below), which keeps gammas, neutrons and internals, the fiducial boxes (fid0cm, fid5cm, fid100cm), and this production
 apart from each other and from datasets already on the server. The original volume is kept
 in `volume_orig`. The ana outputs themselves are not touched.
 

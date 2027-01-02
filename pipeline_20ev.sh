@@ -18,7 +18,8 @@
 #            submitted), wait; one RERUN=1 pass for missing root files, wait
 #   2 ana    submit the 3 ana arrays over the full fcl lists, wait; resubmit failed ana tasks once, wait
 #   3 upload prepare_upload.py --suffix $TAG, upload_simdata.py to the `testing` simulations db
-#   4 models make_model.py --import EC_v8_${TAG}_fid5cm / _fid100cm (simsdb testing, activities_JR_22May2025.csv);
+#   4 models make_model.py --import EC_v8_${TAG}_<box> for each box in $BOXES (fid0cm fid5cm fid100cm; simsdb testing,
+#            activities_JR_22May2025.csv);
 #            K40/Co60 go in via the U238-label KLUGE of prepare_upload.py / make_model.py
 # Progress: $STATE/pipeline.log (one line per step) and the slurm output file of this job.
 set -u
@@ -28,6 +29,7 @@ TAG=${TAG:-20ev}
 STATE=${STATE:-$BKGD/pipeline_$TAG}
 POLL=${POLL:-120}
 ACT=${ACT:-$BKGD/bgexplorer/activities_JR_22May2025.csv}
+BOXES=${BOXES:-"fid0cm fid5cm fid100cm"}   # must match the FidBoxes in the fcls (make_fcl_external.py); one model per box
 mkdir -p "$STATE"
 LOG="$STATE/pipeline.log"
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -123,10 +125,12 @@ if ! isdone ana; then
     wait_jobs $ids
     short=0
     for k in gamma neutron internal; do
-        n5=$(ls slurm${k}ana/output/bgdexp_*fid5cm.json 2>/dev/null | wc -l); n100=$(ls slurm${k}ana/output/bgdexp_*fid100cm.json 2>/dev/null | wc -l)
-        nf=$(wc -l < "slurm$k/run/fcl_list_all.txt")
-        log "slurm${k}ana: $n5 fid5cm + $n100 fid100cm JSONs for $nf fcls"
-        (( n5 == nf && n100 == nf )) || short=1
+        nf=$(wc -l < "slurm$k/run/fcl_list_all.txt"); msg=""
+        for b in $BOXES; do
+            nb=$(ls slurm${k}ana/output/bgdexp_*_$b.json 2>/dev/null | wc -l); msg+=" $nb $b"
+            (( nb == nf )) || short=1
+        done
+        log "slurm${k}ana: JSONs$msg for $nf fcls"
     done
     # (added 01-Jan-2027: the 20ev run built its models without the 17 K40/Co60 fcls because their ana failed
     #  twice and this was only logged) -- a missing JSON stops here, before anything is uploaded
@@ -139,7 +143,8 @@ UP="$BKGD/bgexplorer/upload_$TAG"
 if ! isdone upload; then
     [[ -e "$UP" ]] && die "$UP exists (remove it to redo the upload stage)"
     python3 bgexplorer/prepare_upload.py --out "$UP" --suffix "$TAG" >> "$LOG" 2>&1 || die "prepare_upload failed"
-    python3 bgexplorer/upload_simdata.py --db testing "$UP"/fid5cm/*.json "$UP"/fid100cm/*.json > "$STATE/upload.out" 2>&1
+    files=""; for b in $BOXES; do files+=" $UP/$b/*.json"; done
+    python3 bgexplorer/upload_simdata.py --db testing $files > "$STATE/upload.out" 2>&1
     rc=$?; grep -v '^  ok ' "$STATE/upload.out" >> "$LOG"
     (( rc == 0 )) || die "upload reported errors (see $STATE/upload.out); models not built"
     done_ upload
@@ -147,7 +152,7 @@ fi
 
 # ---- 4. models ---------------------------------------------------------------------------------------
 if ! isdone models; then
-    for b in fid5cm fid100cm; do
+    for b in $BOXES; do
         python3 bgexplorer/make_model.py --rates "$UP/rates_$b.csv" --activities "$ACT" --name "EC_v8_${TAG}_$b" \
             --description "$NEV-event v8 sims, $b box. Gammas/Neutrons sub-assemblies; K40/Co60 uploaded labelled U238 (KLUGE, components *_K40asU238_*, *_Co60asU238_*). Activities: $(basename "$ACT"). Built by pipeline_20ev.sh job ${SLURM_JOB_ID:-?}, $(date +%F)" \
             --simsdb testing --out "$UP/model_$b.json" --import --comment "pipeline $TAG" 2>&1 | grep -v '^  note' >> "$LOG" \
@@ -155,4 +160,4 @@ if ! isdone models; then
     done
     done_ models
 fi
-log "pipeline finished: models EC_v8_${TAG}_fid5cm, EC_v8_${TAG}_fid100cm on http://bgtest01.pnl.gov/dune/"
+log "pipeline finished: models $(for b in $BOXES; do printf 'EC_v8_%s_%s ' "$TAG" "$b"; done)on http://bgtest01.pnl.gov/dune/"

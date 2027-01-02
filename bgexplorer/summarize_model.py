@@ -9,6 +9,11 @@ and neutrons alike; Value is in 1/MeV/s, bins of 0.1 MeV). The rate in bins with
 summed for each threshold T. Components are put in the Gammas/Neutrons sub-assemblies by make_model.py.
 The K40/Co60 KLUGE components (..._K40asU238_...) are reported under their true nuclide.
 
+Neutron captures: `ncaptures` in each neutron ana JSON counts captured neutrons (distinct event, parent)
+whose nCapture gammas start in LAr inside the fiducial box. Its `ncaptime_invsec` is at the SIM activity,
+so it is not used; the capture rate at the MODEL activity is ncaptures / (server livetime of that match).
+The JSONs are the upload copies, found as <upload-glob>/<box>/<component>_<nuclide>.json.
+
 Internals: not in the models (bgexplorer cannot give them a livetime), so they come straight from
 the internal ana JSONs: rate = counts / simtime_sec, i.e. at the activities in the internal fcls
 (the VD radiological model), not at activities.csv. Alpha primaries are listed separately
@@ -31,8 +36,10 @@ import sys
 import requests
 
 BASE = "http://bgtest01.pnl.gov/dune"
-THRESH = [0., 1., 3., 5., 9.]
+THRESH = [0., 0.5, 1., 3., 5., 9.]
 BINW = 0.1
+YEAR_S = 3.15576e7            # the server's livetime unit "a" (Julian year)
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def latest_version(s, base, name):
@@ -61,7 +68,16 @@ def mkrow(category, volume, nuclide, component, bins, rates, errs, **extra):
     return r
 
 
-def model_rows(s, base, name, version):
+def find_upload_json(upload_glob, box, comp, nuc):
+    for d in sorted(glob.glob(upload_glob), reverse=True):      # newest upload dir name first
+        fn = os.path.join(d, box or "*", f"{comp}_{nuc}.json")
+        hit = glob.glob(fn)
+        if hit:
+            return hit[0]
+    return None
+
+
+def model_rows(s, base, name, version, upload_glob=None, box=None):
     m = s.get(f"{base}/explore/{name}/{version}/export", timeout=1200).json()
     comps, specs = m["components"], m["specs"]
     cat = {}
@@ -87,7 +103,15 @@ def model_rows(s, base, name, version):
         if mk:                      # KLUGE component: report the true nuclide
             nuc = mk.group(1)
         vol = comp.split("_")[0]
-        rows.append(mkrow(cat.get(comp, "?"), vol, nuc, comp, bins, rates, errs))
+        r = mkrow(cat.get(comp, "?"), vol, nuc, comp, bins, rates, errs)
+        if r["category"] == "Neutrons" and upload_glob:
+            fn = find_upload_json(upload_glob, box, comp, q["nuclide"])
+            lt = float(str(v.get("livetime", "0")).split()[0]) * YEAR_S
+            if fn and lt > 0:
+                nc = json.load(open(fn)).get("ncaptures")
+                if nc is not None:
+                    r.update(ncaptures=nc, capture_Hz=nc / lt, capture_err=nc ** 0.5 / lt)
+        rows.append(r)
     return rows, bad, m.get("version")
 
 
@@ -130,6 +154,27 @@ def table(rows, top, title):
     return out
 
 
+def capture_table(rows, top, title):
+    out = [f"\n### {title}\n"]
+    rr = [r for r in rows if "capture_Hz" in r]
+    miss = [r["component"] + " " + r["nuclide"] for r in rows if "capture_Hz" not in r]
+    if not rr:
+        return out + ["(no ncaptures found: give --upload-glob)\n"]
+    tot = sum(r["capture_Hz"] for r in rr)
+    etot = sum(r["capture_err"] ** 2 for r in rr) ** 0.5
+    n = sum(r["ncaptures"] for r in rr)
+    lead = sorted((r for r in rr if r["capture_Hz"] > 0), key=lambda r: -r["capture_Hz"])[:top]
+    pm = lambda v, dv: f"{v:.3g} ± {dv:.2g}" if dv > 0.1 * v else f"{v:.3g}"
+    out.append("| captures in LAr in the box | total rate [Hz] | per day | leading contributors (volume nuclide: Hz, % of total; ± = stat. error, shown when > 10%) |")
+    out.append("|---|---|---|---|")
+    txt = "; ".join(f"{_label(r)}: {pm(r['capture_Hz'], r['capture_err'])} ({100 * r['capture_Hz'] / tot:.0f}%)"
+                    for r in lead) or "—"
+    out.append(f"| {n} simulated captures | {pm(tot, etot)} | {tot * 86400:.3g} | {txt} |")
+    if miss:
+        out.append(f"\n(no ncaptures for {len(miss)} matches: {', '.join(miss[:6])})")
+    return out
+
+
 # ---- plots (matplotlib, Agg) -------------------------------------------------------------------------
 # Categorical slots 1-6 of the reference palette (validated: lightness, chroma, CVD and normal-vision
 # separation pass on white; contrast < 3:1 for 4 of them, so every plot carries a legend and the numbers
@@ -150,7 +195,7 @@ def _key(r):     # one model component holds several nuclides (specs): identity 
 
 def plot_category(rows, title, fnbase):
     """<fnbase>_spectrum.png: Edep spectra of the top contributors, all others, total (log y).
-       <fnbase>_thresholds.png: rate above 0/1/3/5/9 MeV, top contributors per threshold (log x)."""
+       <fnbase>_thresholds.png: rate above 0/0.5/1/3/5/9 MeV, top contributors per threshold (log x)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -181,7 +226,7 @@ def plot_category(rows, title, fnbase):
         ax.set_ylim(min(pos) * 0.3, max(pos) * 3)
     for t in THRESH[1:]:
         ax.axvline(t, color=INK2, lw=0.8, ls=(0, (3, 3)), zorder=0)
-        ax.text(t, 1.0, f" {t:g} MeV", transform=ax.get_xaxis_transform(), va="top", ha="left", fontsize=7, color=INK2)
+        ax.text(t, 1.0, f" {t:g}", transform=ax.get_xaxis_transform(), va="top", ha="left", fontsize=7, color=INK2)
     ax.set_xlim(0, edges[-1])
     ax.set_xlabel("energy deposited in the fiducial box per primary [MeV]")
     ax.set_ylabel("rate [Hz / MeV]")
@@ -194,7 +239,7 @@ def plot_category(rows, title, fnbase):
     fn = fnbase + "_spectrum.png"; fig.savefig(fn); plt.close(fig); out.append(fn)
 
     # 2. rate above each threshold: small multiples, one panel per threshold, same contributor colours
-    fig, axs = plt.subplots(1, len(THRESH), figsize=(11, 3.4), dpi=150)
+    fig, axs = plt.subplots(1, len(THRESH), figsize=(13, 3.4), dpi=150)
     for ax, t in zip(axs, THRESH):
         k, e = f"R{t:g}", f"E{t:g}"
         lead = sorted((r for r in rows if r[k] > 0), key=lambda r: -r[k])[:NTOP]
@@ -220,6 +265,40 @@ def plot_category(rows, title, fnbase):
     return out
 
 
+def plot_captures(rows, title, fn):
+    """Capture rate in the box per contributor (top 6 by rate + all others), log x, ± stat. error."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    rr = sorted((r for r in rows if r.get("capture_Hz", 0) > 0), key=lambda r: -r["capture_Hz"])
+    if not rr:
+        return []
+    lead, rest = rr[:NTOP], rr[NTOP:]
+    vals = [(_label(r), r["capture_Hz"], r["capture_err"], SERIES[i]) for i, r in enumerate(lead)]
+    if rest:
+        vals.append((f"all others ({len(rest)})", sum(r["capture_Hz"] for r in rest),
+                     sum(r["capture_err"] ** 2 for r in rest) ** 0.5, OTHER))
+    fig, ax = plt.subplots(figsize=(6.4, 3.2), dpi=150)
+    y = list(range(len(vals)))[::-1]
+    ax.barh(y, [v[1] for v in vals], xerr=[v[2] for v in vals], height=0.7, color=[v[3] for v in vals],
+            edgecolor="white", linewidth=1, error_kw=dict(ecolor=INK2, lw=0.8, capsize=2))
+    ax.set_yticks(y, [v[0] for v in vals], fontsize=7)
+    ax.set_xscale("log")
+    ax.set_xlim(min(v[1] for v in vals) * 0.3, max(v[1] + v[2] for v in vals) * 12)
+    for yy, v in zip(y, vals):
+        ax.text((v[1] + v[2]) * 1.25, yy, f"{v[1]:.2g}", va="center", fontsize=6.5, color=INK)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.set_xlabel("neutron captures in LAr inside the box [Hz]", fontsize=8)
+    tot = sum(v[1] for v in vals)
+    ax.set_title(f"{title}: neutron capture rate, total {tot:.3g} Hz", loc="left", fontsize=9, color=INK)
+    fig.text(0.01, 0.01, "at the model activities (ncaptures / server livetime); bars ± stat. error",
+             fontsize=6.5, color=INK2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(fn); plt.close(fig)
+    return [fn]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", action="append", required=True, help="model name (repeatable)")
@@ -230,6 +309,8 @@ def main():
     p.add_argument("--out", help="also write the tables (markdown) here")
     p.add_argument("--csv", help="also write every contributor's rates here")
     p.add_argument("--plot-dir", help="write <model>_<category>_{spectrum,thresholds}.png here")
+    p.add_argument("--upload-glob", default=os.path.join(HERE, "upload_*"),
+                   help="upload-copy dirs holding the neutron JSONs (for ncaptures); default: %(default)s")
     a = p.parse_args()
     s = requests.Session()
     lines, allrows = [], []
@@ -237,12 +318,14 @@ def main():
         ver = a.version or latest_version(s, a.base, name)
         box = re.search(r"(fid\d+cm)", name)
         box = box.group(1) if box else None
-        rows, bad, v = model_rows(s, a.base, name, ver)
+        rows, bad, v = model_rows(s, a.base, name, ver, a.upload_glob, box)
         lines.append(f"\n## {name} v{v}" + (f" ({box})" if box else ""))
         if bad:
             lines.append(f"\n{len(bad)} matches without a livetime, left out: {bad[:6]}")
         for c in ("Gammas", "Neutrons"):
             lines += table([r for r in rows if r["category"] == c], a.top, f"{c} (model {name})")
+        lines += capture_table([r for r in rows if r["category"] == "Neutrons"], a.top,
+                               f"Neutron captures (model {name}; captures in LAr inside the box, model activities)")
         if a.internal_dir and box:
             irows = internal_rows(a.internal_dir, box)
             lines += table([r for r in irows if r["category"] == "Internal"], a.top,
@@ -262,6 +345,9 @@ def main():
                 for fn in plot_category([r for r in rows if r["category"] == c], f"{name} — {title}",
                                         os.path.join(a.plot_dir, f"{name}_{short}")):
                     lines.append(f"\n![{os.path.basename(fn)}]({os.path.basename(fn)})")
+            for fn in plot_captures([r for r in rows if r["category"] == "Neutrons"], name,
+                                    os.path.join(a.plot_dir, f"{name}_neutron_captures.png")):
+                lines.append(f"\n![{os.path.basename(fn)}]({os.path.basename(fn)})")
         allrows += rows
     txt = "\n".join(lines)
     print(txt)

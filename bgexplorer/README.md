@@ -10,14 +10,29 @@ Run these from `bkgdrun/`. `pipeline_20ev.sh` does steps 2–5 automatically, af
 
 | # | Step | Command | Reads | Writes / does |
 |---|------|---------|-------|---------------|
-| 1 | Check the ana output | `ls slurm{gamma,neutron,internal}ana/output/*_fid5cm.json \| wc -l` (and `_fid100cm`) | — | One JSON per fcl and fiducial box (`bgdexp_<vol>-<mat>_<nuc>_<box>.json`, `bgdexp_internal_<set>_<box>.json`) |
+| 1 | Check the ana output | `ls slurm{gamma,neutron,internal}ana/output/*_fid5cm.json \| wc -l` (and `_fid0cm`, `_fid100cm`) | — | One JSON per fcl and fiducial box (`bgdexp_<vol>-<mat>_<nuc>_<box>.json`, `bgdexp_internal_<set>_<box>.json`) |
 | 2 | Prepare upload copies | `python3 bgexplorer/prepare_upload.py --out bgexplorer/upload_<tag> --suffix <tag>` | `slurm*ana/output/bgdexp_*.json` | `upload_<tag>/<box>/<uploadtag>_<nuclide>.json`; `rates_<box>.csv` (model structure); `activities_template.csv` |
 | 3 | Set the activities | Edit `bgexplorer/activities_JR_22May2025.csv` (or copy `activities_template.csv`) | assay sources | One row per (`volume_orig`, nuclide) in Bq/kg, plus `source` and `note`. Optional `primary=gammas\|neutrons` override rows |
 | 4 | Upload to the simulation db | `python3 bgexplorer/upload_simdata.py upload_<tag>/fid5cm/*.json upload_<tag>/fid100cm/*.json` (`--dry-run` first) | upload copies | POST `/dune/simulations/testing/api/upload`; prints entries/errors; `upload_log_testing.json` |
-| 5 | Build and import the models | `python3 bgexplorer/make_model.py --rates upload_<tag>/rates_fid5cm.csv --activities bgexplorer/activities_JR_22May2025.csv --name EC_v8_<tag>_fid5cm --simsdb testing --import` (again for `fid100cm`) | `rates_<box>.csv`, activities | Model JSON (`--out`); creates + saves the model on the server. A second import under the same name becomes the next version |
+| 5 | Build and import the models | `python3 bgexplorer/make_model.py --rates upload_<tag>/rates_fid5cm.csv --activities bgexplorer/activities_JR_22May2025.csv --name EC_v8_<tag>_fid5cm --simsdb testing --import` (again for `fid0cm` and `fid100cm`) | `rates_<box>.csv`, activities | Model JSON (`--out`); creates + saves the model on the server. A second import under the same name becomes the next version |
 | 6 | Check | `curl http://bgtest01.pnl.gov/dune/explore/<name>/<version>/export` | — | Every `simdata` entry should have status `newmatch`, and none `error` |
-| 7 | Summarize leading contributors | `python3 bgexplorer/summarize_model.py --model EC_v8_<tag>_fid5cm --model EC_v8_<tag>_fid100cm --internal-dir slurminternalana/output --out summary.md --csv contributors.csv --plot-dir <dir>` (`summarize_20ev.sh` as a Slurm job) | models on the server, internal ana JSONs | Rates above 0/1/3/5/9 MeV Edep per contributor (± stat.) for gammas, neutrons, internals, internal alphas; spectrum + threshold PNGs per model and category |
+| 7 | Summarize leading contributors | `python3 bgexplorer/summarize_model.py --model EC_v8_<tag>_fid5cm --model EC_v8_<tag>_fid100cm --internal-dir slurminternalana/output --out summary.md --csv contributors.csv --plot-dir <dir>` (`summarize_20ev.sh` as a Slurm job) | models on the server, internal ana JSONs | Rates above 0/0.5/1/3/5/9 MeV Edep per contributor (± stat.) for gammas, neutrons, internals, internal alphas; neutron capture rate in the box (ncaptures / server livetime, i.e. at the model activities); spectrum, threshold and capture PNGs |
 | 8 | Clean up (optional) | `python3 bgexplorer/delete_models.py <names> \| --regex RE \| --all --keep RE [--version V]`, then `--yes` | — | Deletes model versions, newest first. **No undo**; list first. Datasets cannot be deleted this way |
+
+### Fiducial boxes
+Set in `make_fcl_external.py` (`FID_REF`, `FID_INSETS_CM`); every gamma, neutron and internal fcl carries them, and the
+ana writes one JSON per box. One model per box. The insets are from the TPC active volume: the bounding box of the 640
+`volTPCActive` (x ±644.25, y ±674.49, z 0.53–5998.37 cm). It cannot follow the gaps between them (cathode, CRP gaps,
+~1.7% of the volume).
+
+| Box | Definition | Box volume × LAr density |
+|---|---|---|
+| `fid0cm` | TPC active | 14.55 kt (the 640 volTPCActive hold 14.56 kt) |
+| `fid5cm` | 5 cm inside TPC active | 14.30 kt |
+| `fid100cm` | 100 cm inside TPC active | 10.12 kt |
+
+Until the 20ev production (01-Jan-2027) fid5cm/fid100cm were inset from the TPC envelope `volEnclosureTPC`
+(x ±644.34, y ±675.13, z 0–5998.9 cm; 14.32 / 10.13 kt), 0.1–0.6 cm larger per face, and there was no fid0cm.
 
 ### Names
 | Thing | Form | Example |
